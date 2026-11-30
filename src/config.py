@@ -34,6 +34,7 @@ PDF_EXTRACTIONS_DIR = PDFS_DIR / "extractions"  # 入库后的 PDF 提取原文 
 DETAILED_SUMMARIES_DIR = Path(
     os.environ.get("DETAILED_SUMMARIES_DIR") or DATA_DIR / "detailed_summaries"
 )
+CHAT_HISTORY_DIR = Path(os.environ.get("CHAT_HISTORY_DIR") or DATA_DIR / "chat_history")
 VIEWER_DIR = ROOT
 
 # PDF 解析模型：首次提取按功能下载并从此处加载，不使用用户目录作为模型存储位置。
