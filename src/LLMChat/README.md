@@ -92,6 +92,18 @@ SQLite 中两类记忆仍分别存为两列，允许其中一项或两项为空�
 
 ### S+E生成
 
+`MemoryGenerator` 在一轮问答完成后，依据本轮 `Turn` 和回答前使用的 `MemoryContent`，调用 LLM 生成供下一轮使用的记忆。首轮没有旧记忆时，传入两项均为空字符串的 `MemoryContent`。
+
+| 操作 | 返回值 | 行为 |
+| --- | --- | --- |
+| `update_semantic_memory(turn: Turn, memory_content: MemoryContent)` | `MemoryContent` | 更新语义记忆，原样保留情景记忆。 |
+| `update_episodic_memory(turn: Turn, memory_content: MemoryContent)` | `MemoryContent` | 更新情景记忆，原样保留语义记忆。 |
+| `update_memory(turn: Turn, memory_content: MemoryContent)` | `MemoryContent` | 根据同一轮问答和同一份旧记忆，更新语义记忆与情景记忆。 |
+
+语义记忆整理本轮确认的概念、关系和结论，区分已确认和待核实的内容，其为增量更新，同时也要消除矛盾与失效事实。情景记忆记录对话主题、讨论了什么、做到了哪一步，还有哪些问题没解决。旧记忆中仍有用的信息应保留，重复内容合并。当前回合没有值得补充的内容时，沿用对应的旧记忆。
+
+三个操作都返回完整的新 `MemoryContent`，输入的记忆对象保持原值。模型输出缺字段、字段类型错误或响应被截断时，整次生成报错。调用方决定是否重试，或省略 `memory_content` 保存本轮，让 Session 沿用旧记忆。生成器只产出内容，Session 通过 `write_turn()` 按事务保存快照并关联本轮回合。
+
 ## 检索
 
 已有的 PDF 提取、论文总结和语义检索可以接着用。聊某篇论文时就限定在那篇论文里查。想找一类论文的共同做法时，再扩大到选定分类或全库。

@@ -1,4 +1,4 @@
-"""会话与记忆的持久化接口。"""
+"""会话持久化与记忆管理接口。"""
 
 from typing import Protocol
 
@@ -76,4 +76,20 @@ class MemoryStore(Protocol):
 
     def delete_memory(self, memory_id: str) -> None:
         """删除指定快照。快照不存在或仍被引用时报错。"""
+        ...
+
+
+class MemoryGenerator(Protocol):
+    """根据本轮对话和旧记忆生成供下一轮使用的记忆内容。"""
+
+    def update_semantic_memory(self, turn: Turn, memory_content: MemoryContent) -> MemoryContent:
+        """更新语义记忆，保留情景记忆。"""
+        ...
+
+    def update_episodic_memory(self, turn: Turn, memory_content: MemoryContent) -> MemoryContent:
+        """更新情景记忆，保留语义记忆。"""
+        ...
+
+    def update_memory(self, turn: Turn, memory_content: MemoryContent) -> MemoryContent:
+        """根据同一轮对话和旧记忆，同时更新两类记忆。"""
         ...
