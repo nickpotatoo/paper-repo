@@ -7,7 +7,7 @@ REGENERATION_REQUEST = (
 
 METADATA = '''根据提供的论文原文提取元数据，仅输出 JSON 对象，例如：
 {"title":"Original paper title","authors":"Author One; Author Two","year":2026,"filename":"paper-title.pdf","doi":null,"arxiv_id":null}
-标题使用原文；作者和年份不确定时为 null。filename 使用英文小写、数字和短横线，以 .pdf 结尾。不要编造。'''
+标题使用原文；作者和年份不确定时为 null。filename 使用英文小写、数字和短横线，以 .pdf 结尾。不要编造。authors 字段使用分号分隔作者姓名，保留原文顺序和拼写。'''
 
 CLASSIFICATION = '''根据论文和提供的 taxonomy 分类，仅输出 JSON 对象，例如：
 {"primary_category":"C001","tags":["T001"],"document_type":"D001","proposed_categories":[],"proposed_tags":[],"proposed_document_types":[]}

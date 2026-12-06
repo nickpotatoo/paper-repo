@@ -100,7 +100,26 @@ class StageHandlers:
             )
         if stage == "extract":
             return self._extract(task, source)
-        return self._generate(stage, task)
+        result = self._generate(stage, task)
+        self._validate_generated(stage, result)
+        return result
+
+    def _validate_generated(self, stage: str, result: StageResult) -> None:
+        field = "classification" if stage == "classify" else stage
+        path = _DRAFT_ARTIFACTS[field]
+        value = result.artifacts[path]
+        if field in ("metadata", "classification"):
+            value = json.loads(value)
+        taxonomy = {}
+        if field == "classification":
+            pending = result.pending_taxonomy
+            if pending is None:
+                pending = self.inputs.read_classification_buffer()
+            taxonomy = taxonomy_buffer.taxonomy_with_pending(self.repo.get_taxonomy(), pending)
+        report = validate_draft({field: value}, taxonomy, fields={field})
+        errors = [issue.message for issue in report.issues if issue.severity == "error"]
+        if errors:
+            raise ValueError(f"{field} 阶段校验失败：{'；'.join(errors)}")
 
     def _extract(self, task: Task, source: Path) -> StageResult:
         from src.PDFProcessing.models import ExtractOptions, PdfSource
