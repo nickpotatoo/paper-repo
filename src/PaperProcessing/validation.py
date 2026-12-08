@@ -7,7 +7,9 @@ from .models import ValidationIssue, ValidationReport
 VALIDATION_ARTIFACT = "validation/report.json"
 
 
-def validate_draft(draft: dict, taxonomy: dict) -> ValidationReport:
+def validate_draft(
+    draft: dict, taxonomy: dict, *, fields: set[str] | None = None,
+) -> ValidationReport:
     issues = []
     def require(condition, field, message):
         if not condition:
