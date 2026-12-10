@@ -35,7 +35,7 @@ JSON 和 Markdown 使用 UTF-8。JSON 字段使用英文 snake_case。保留原�
 ### 流水线操作
 
 - 脚本先调用 `TaskManager.create_task(pdf_path)` 创建或复用任务，再调用 `run_task(task_id)`。运行会逐阶段保存产物，在待审阅、失败或终态停下。查询完整记录用 `get_task(task_id)`。
-- 到达 `review/action_required` 后，预览并核对草稿。元数据、分类与标签、粗略总结、精细总结可以分别重生成。附加提示词只用于本次生成。确认入库用 `submit_action_to_task(task_id, TaskAction.ACCEPT)`。
+- 到达 `review/action_required` 后，预览并核对草稿。论文分块、元数据、分类与标签、粗略总结、精细总结可以分别重生成。后续内容生成使用最新分块。附加提示词只用于本次生成。确认入库用 `submit_action_to_task(task_id, TaskAction.ACCEPT)`。
 - 阶段失败时，先看阶段的错误或校验报告，再用界面的「重试：阶段名」，或调用 `submit_action_to_task(task_id, TaskAction.RETRY)`。重试始终执行当前失败阶段。单项重生成成功后回到审阅。
 - 「重新执行」只适用于未入库的任务，会归档旧产物并从原始 PDF 开始。「删除任务」会归档任务目录，正式入库的论文、附件和向量仍保留。
 

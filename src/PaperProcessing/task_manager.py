@@ -9,6 +9,7 @@ import tempfile
 import threading
 import uuid
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from src.RepoManager import RepoManager
 from src.hash_duplicate import hash_file
 from . import taxonomy_buffer
 from .models import (
-    REGENERATION_STAGES,
+    EXTRACTION_CHUNKS_ARTIFACT, GENERATED_CONTENT_CACHE, REGENERATION_STAGES,
     StageResult, Task, TaskAction, TaskSource, TaskStatusUpdate,
 )
 from .validation import VALIDATION_ARTIFACT
@@ -72,7 +73,7 @@ class TaskManager:
 
     def run_task(
         self, task_id: str, *, additional_prompt: str = "",
-        stop_before: str | None = None, raise_on_error_at: str | None = None,
+        stop_before: str | None = None, raise_on_error_at: str | None = None, retry: bool = False,
     ) -> Task:
         """执行已排队的阶段，直到需要操作、失败、结束或到达指定阶段。"""
         with _TASK_OPERATION_LOCK:
@@ -107,7 +108,8 @@ class TaskManager:
                     break
                 workflow.apply_transition(task, workflow.next_state(stage, task.status, "start"))
                 self._save_task(task)
-                updated, result = workflow.run(task, additional_prompt=additional_prompt)
+                updated, result = workflow.run(task, additional_prompt=additional_prompt, retry=retry)
+                retry = False
                 if result is None:
                     raise RuntimeError(f"阶段未返回结果: {stage}")
                 error = result.error
@@ -145,10 +147,14 @@ class TaskManager:
             self._save_task(task)
             return self.run_task(
                 task_id, additional_prompt=additional_prompt, stop_before=stop_before,
-                raise_on_error_at="ingest" if action == TaskAction.ACCEPT else None,
+                raise_on_error_at="ingest" if action == TaskAction.ACCEPT else None, retry=action == TaskAction.RETRY,
             )
 
     def _publish_stage_result(self, task: Task, stage: str, result: StageResult) -> None:
+        if result.generated_content is not None:
+            self._write_artifact(
+                task.task_id, GENERATED_CONTENT_CACHE, self._json_bytes(asdict(result.generated_content)),
+            )
         if result.error is not None and stage != "validate":
             return
         if result.ingest is not None:
@@ -167,7 +173,7 @@ class TaskManager:
         record = task.stages[stage]
         if stage in REGENERATION_STAGES:
             outputs = dict(result.artifacts)
-            report = outputs.pop(VALIDATION_ARTIFACT)
+            report = outputs.pop(VALIDATION_ARTIFACT, None)
             self._publish_regeneration(task.task_id, outputs, record.attempts, report)
             record.artifacts = list(outputs)
         else:
@@ -351,19 +357,27 @@ class TaskManager:
         return self.artifact_path(task_id, path).read_bytes()
 
     def _publish_regeneration(
-        self, task_id: str, outputs: dict[str, str], attempt: int, report_text: str,
+        self, task_id: str, outputs: dict[str, str], attempt: int, report_text: str | None,
     ) -> None:
-        """归档旧草稿，发布新产物和校验报告，发布失败时恢复草稿。"""
-        backups = {path: self._archive_artifact(task_id, path, attempt) for path in outputs}
+        """归档旧产物，发布新产物和可选的校验报告。"""
+        backups = {}
+        for path in outputs:
+            try:
+                backups[path] = self._archive_artifact(task_id, path, attempt)
+            except FileNotFoundError:
+                if path != EXTRACTION_CHUNKS_ARTIFACT:
+                    raise
         published = []
         try:
             for path, content in outputs.items():
                 self._write_artifact(task_id, path, content.encode("utf-8"))
                 published.append(path)
-            self._write_artifact(task_id, VALIDATION_ARTIFACT, report_text.encode("utf-8"))
+            if report_text is not None:
+                self._write_artifact(task_id, VALIDATION_ARTIFACT, report_text.encode("utf-8"))
         except Exception:
             for path in reversed(published):
-                self._write_artifact(task_id, path, self.read_artifact(task_id, backups[path]))
+                if path in backups:
+                    self._write_artifact(task_id, path, self.read_artifact(task_id, backups[path]))
             raise
 
     def _write_artifact(self, task_id: str, path: str, data: bytes) -> None:

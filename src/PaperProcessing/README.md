@@ -18,7 +18,7 @@
 ## 阶段与状态
 
 ```text
-prepare → deduplicate → extract → metadata → classify
+prepare → deduplicate → extract → chunk → metadata → classify
         → rough_summary → detailed_summary → validate → review (action_required)
                                                           ↓ 确认入库
                                    ingest (pending → running → completed)
@@ -31,39 +31,40 @@ prepare → deduplicate → extract → metadata → classify
 | `prepare` | 比对任务 PDF 副本和来源 SHA-256。 |
 | `deduplicate` | 按哈希查询正式论文库。命中则记录 `duplicate_of`，任务状态变为 `finished`，结果为 `duplicate`。 |
 | `extract` | 调用 PDFProcessing 检查 PDF、提取内容并导出 Markdown，记录检查信息和质量报告。 |
-| `metadata` | 根据提取原文生成题名、作者、年份和规范文件名，补上来源文件名。 |
-| `classify` | 将提取原文、正式索引和共享缓冲交给模型，生成主分类、标签和文献类型。 |
+| `chunk` | 按配置的字符数切块，调用模型压缩并保存原文及压缩结果。 |
+| `metadata` | 根据分块内容生成题名、作者、年份和规范文件名，补上来源文件名。 |
+| `classify` | 将分块内容、正式索引和共享缓冲交给模型，生成主分类、标签和文献类型。 |
 | `rough_summary` | 生成中文粗略总结，入库后写入论文记录的 `summary`。 |
 | `detailed_summary` | 生成支持 LaTeX 的中文 Markdown，入库后保存为 `<paper_id>.md`。 |
 | `validate` | 校验 PDF 哈希、元数据、分类和两份总结。报告含 `error` 时停在失败阶段，`warning` 可继续审阅。 |
 | `review` | 用户预览并确认入库，或按项重新生成。确认后审阅完成，任务进入 `ingest/pending`。 |
-| `ingest` | 保存正式论文、附件及分类定义，同步其他任务的临时引用，并写回正式论文编号。失败时任务标记为 `action_required`、入库阶段标记为 `failed`，可重试。成功后进入 `vectorize/pending`。 |
-| `vectorize` | 确认入库后由管理器继续执行。失败时任务标记为 `action_required`、向量阶段标记为 `failed`，可重试。成功后进入 `finished`，结果为 `completed`。 |
-| `retry_vectorize` | 用户重试失败的向量生成时进入。单独记录尝试次数和结果，保留首次生成的记录。重试失败时停在此阶段，成功时任务完成。 |
+| `ingest` | 保存正式论文、附件及分类定义，同步其他任务的临时引用，并写回正式论文编号。失败时任务和入库阶段均标记为 `failed`，可重试。成功后进入 `vectorize/pending`。 |
+| `vectorize` | 确认入库后由管理器继续执行。失败时任务和向量阶段均标记为 `failed`，可重试。成功后进入 `finished`，结果为 `completed`。 |
 
 HTTP 调用链为 `route → TaskManager → PaperWorkflow → StageHandlers`。路由负责认证、响应和后台调度。工作流只在内存中更新任务；管理器负责保存状态和发布产物。HTTP 入库先返回论文编号，再在后台生成向量。
 
-`PaperWorkflow.submit_action(task, action, *, retry_stage=None)` 计算动作产生的状态变化，不执行阶段。`PaperWorkflow.run()` 每次执行一个阶段；`TaskManager.run_task()` 循环执行并保存，直到需要操作、失败、结束或到达指定暂停点。
+`PaperWorkflow.next_state()` 根据当前阶段、状态和事件计算转移，`apply_transition()` 更新内存中的任务。`PaperWorkflow.run()` 每次执行一个阶段，`TaskManager.run_task()` 循环执行并保存，直到需要操作、失败、结束或到达指定暂停点。
 
 ### 动作、失败与中断
 
 | 动作 | 可用时机与结果 |
 | --- | --- |
 | `accept` | 确认审阅，进入 `ingest/pending`。 |
-| `regenerate_*` | 待审阅时重生成指定草稿，成功或失败后回到审阅。 |
-| `generate_vector` | 正式入库完成后启动向量阶段，也可用于重试向量。 |
-| `retry` | 对 `retryable_stages` 中的失败阶段执行重试。分析和入库从所选阶段继续；向量走 `retry_vectorize`，保留首次失败记录；重生成失败后可在审阅时重试该项。 |
+| `regenerate_*` | 待审阅时重生成指定内容，成功后回到审阅，失败时停在当前阶段。 |
+| `generate_vector` | 正式入库完成后启动等待中的向量阶段。 |
+| `retry` | 重试当前失败阶段，成功后继续状态机。内容生成阶段重试时只重新生成该项。 |
 | `resume`、`cancel` | 可通过脚本提交，分别用于恢复可继续的阶段、取消待审阅任务。没有独立的 HTTP 入口。 |
 | `restart`、`archive` | 由管理器处理。未入库任务可归档旧版本后从原始 PDF 重新执行，沿用任务 ID；删除任务只归档任务目录。 |
 
-分析阶段失败时，任务和阶段均为 `failed`。入库或向量失败时，任务为 `action_required`，对应阶段仍为 `failed`。如果运行记录显示上次执行中断，管理器先通过工作流标记中断并停下；再次运行不会自动重试失败阶段。界面根据 `allowed_actions` 和 `retryable_stages` 显示「重试：阶段名」。重生成的 HTTP 重试按默认提示执行，需要附加要求时可从审阅界面重新提交该项。
+阶段失败时，任务和当前阶段均为 `failed`。中断后的分析阶段等待用户恢复，入库和向量阶段标记为失败。界面根据 `allowed_actions` 显示可用操作。HTTP 重试不会自动保留上次重生成的附加提示词。
 
 ### 单项重新生成
 
-仅在未入库且处于 `review/action_required` 时可执行。重生成复用提取原文和对应的生成阶段，校验完整草稿后发布新产物和报告。成功时归档旧产物，失败时保留原稿。两种结果均返回待审阅。任务通过重生成阶段的记录展示执行结果。
+处于 `review/action_required` 时可以重新生成单项内容。生成成功后归档旧产物并发布新产物，随后回到审阅。失败时保留旧产物，任务停在重生成阶段，可重试。重新生成分块后，已有草稿保留，后续单项重生成使用新的分块。
 
 | 操作 ID | 更新内容 |
 | --- | --- |
+| `regenerate_chunk` | 论文分块及压缩结果 |
 | `regenerate_metadata` | 论文元数据 |
 | `regenerate_classification` | 主分类、标签及文献类型 |
 | `regenerate_rough_summary` | 粗略总结 |
@@ -87,7 +88,9 @@ task/
       extraction.json
       quality.json
       extracted.md
+      chunks.json
     analysis/
+      generated_content.json          # 联合生成的候选草稿缓存
       metadata.json
       classification.json
       rough_summary.txt
@@ -110,6 +113,12 @@ task/
 任务状态为 `pending`、`running`、`action_required`、`failed`、`finished`。阶段状态为 `pending`、`running`、`action_required`、`failed`、`completed`、`skipped`。
 
 `metadata.json` 保存题名、作者、年份、正式文件名和来源文件名，可包含提取到的 DOI 与 arXiv ID。`classification.json` 保存 `primary_category`、`tags`、`document_type`；无适用的正式文献类型时保留 `proposed_document_types`。`validation/report.json` 的 `issues` 列表记录 `code`、`message`、`severity` 和 `field`。
+
+### 分块与生成
+
+`chunks.json` 按原文顺序保存分块，每项包含从零开始的 `index`、原文 `text` 和 `compressed_text`。块大小由 `PAPER_PROCESSING_CHUNK_CHARS` 设置，当前为 409600 字符。生成器优先使用压缩文本，压缩文本为空时使用原文。
+
+初次生成调用 `generate_all()`，逐块更新四项草稿。当前阶段只校验并发布对应草稿，其余候选保存在 `analysis/generated_content.json`，后续阶段优先读取。单项重试或重生成使用对应的 `generate_*()`。重新生成分块后，已有草稿需要手动重生成。
 
 ### 全局分类缓冲
 
@@ -142,7 +151,7 @@ task = tasks.create_task(Path("new_papers/example.pdf"))
 task = tasks.run_task(task.task_id)
 ```
 
-核对草稿后，用 `tasks.submit_action_to_task(task.task_id, TaskAction.ACCEPT)` 确认入库；需要暂缓向量时传入 `stop_before="vectorize"`，之后调用 `run_task()` 或提交 `TaskAction.GENERATE_VECTOR`。失败时先查 `tasks.retryable_stages(task)`，再用 `tasks.submit_action_to_task(task.task_id, TaskAction.RETRY, retry_stage=stage)` 重试选定阶段。
+核对草稿后，用 `tasks.submit_action_to_task(task.task_id, TaskAction.ACCEPT)` 确认入库；需要暂缓向量时传入 `stop_before="vectorize"`，之后调用 `run_task()` 或提交 `TaskAction.GENERATE_VECTOR`。失败时用 `tasks.submit_action_to_task(task.task_id, TaskAction.RETRY)` 重试当前阶段。
 
 运行工作流会将提取原文发送给配置的大模型服务。生成向量会将论文概述、精细总结和标签等上下文发送给配置的嵌入服务。
 
@@ -150,8 +159,8 @@ task = tasks.run_task(task.task_id)
 | --- | --- |
 | `create_task(source, original_filename=...)` | 保存原件副本和初始状态，返回新建或复用的任务。 |
 | `run_task(task_id, *, additional_prompt="", stop_before=None)` | 连续执行已排队阶段。遇到待操作、失败、结束或指定阶段时停下。 |
-| `submit_action_to_task(task_id, action, *, additional_prompt="", stop_before=None, retry_stage=None)` | 保存动作转移，再调用 `run_task()`。只存在一个可重试阶段时，`RETRY` 可省略 `retry_stage`。 |
-| `allowed_actions(task)`、`retryable_stages(task)` | 查询可用动作和可重试阶段。 |
+| `submit_action_to_task(task_id, action, *, additional_prompt="", stop_before=None)` | 保存动作转移，再调用 `run_task()`。 |
+| `allowed_actions(task)`、`retry_task(task_id)` | 查询可用动作或重试当前失败阶段。 |
 | `get_task(task_id)`、`list_tasks()` | 读取完整任务或活动任务列表。 |
 | `restart_task(task_id)`、`archive_task(task_id)` | 归档任务。重新执行仅允许未入库任务，调用方随后调度运行。删除任务保留正式论文和向量。 |
 
@@ -164,12 +173,12 @@ task = tasks.run_task(task.task_id)
 | 方法与路径 | 输入或结果 |
 | --- | --- |
 | `POST /api/upload-paper` | PDF 原始字节，`X-Filename` 为 URI 编码文件名。设置 `X-Process-Paper: true` 时创建或复用任务，并后台调度新任务。未设置时只保存文件。 |
-| `GET /api/tasks` | 返回 `tasks` 数组，包含任务和阶段状态、`outcome`、`allowed_actions` 与 `retryable_stages`。 |
+| `GET /api/tasks` | 返回 `tasks` 数组，包含任务和阶段状态、`outcome`、`allowed_actions`。 |
 | `GET /api/tasks/{task_id}/contents` | 返回已有可阅读产物的 `key` 和 `title`。 |
-| `GET /api/tasks/{task_id}/contents/{key}` | 返回白名单产物文件，例如 `pdf`、`classification`、`detailed-summary`。 |
+| `GET /api/tasks/{task_id}/contents/{key}` | 返回白名单产物文件，例如 `pdf`、`chunks`、`classification`、`detailed-summary`。 |
 | `POST /api/tasks/{task_id}/regenerate/{action}` | 可选请求体 `{"additional_prompt":"请补充实验设置"}`，返回执行结果。 |
 | `POST /api/tasks/{task_id}/ingest` | 确认入库并返回 `paper_id`，在后台继续执行向量阶段。 |
-| `POST /api/tasks/{task_id}/retry?stage=...` | 重试 `stage` 指定的失败阶段，返回 `stage_status` 和 `paper_id`。阶段不可重试时返回 409；重试再次失败时返回 503。入库重试成功后，在后台继续生成向量。 |
+| `POST /api/tasks/{task_id}/retry` | 重试当前失败阶段，返回 `stage_status` 和 `paper_id`。阶段不可重试时返回 409；重试再次失败时返回 503。入库重试成功后，在后台继续生成向量。 |
 | `POST /api/tasks/{task_id}/vector` | 手动启动或重试向量阶段，返回 `stage_status`。 |
 | `POST /api/tasks/{task_id}/restart` | 重新执行未入库任务并在后台调度。 |
 | `DELETE /api/tasks/{task_id}` | 将任务目录移入归档。 |

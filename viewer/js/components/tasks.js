@@ -13,11 +13,11 @@ const stageStatuses = {
 const outcomes = {completed:'已完成', duplicate:'重复论文', cancelled:'已取消'};
 const canAct = (task, action) => task?.allowed_actions?.includes(action) ?? false;
 const stages = {
-  prepare:'准备任务', deduplicate:'检查重复', extract:'提取 PDF', metadata:'提取元数据',
+  prepare:'准备任务', deduplicate:'检查重复', extract:'提取 PDF', chunk:'分块与压缩', metadata:'提取元数据',
   classify:'生成分类', rough_summary:'生成粗略总结', detailed_summary:'生成精细总结',
   validate:'校验草稿', review:'审阅', ingest:'入库', vectorize:'生成向量', regenerate_classification:'重新生成分类',
   finished:'任务完成',
-  regenerate_metadata:'重新生成元数据',
+  regenerate_chunk:'重新生成分块', regenerate_metadata:'重新生成元数据',
   regenerate_rough_summary:'重新生成粗略总结', regenerate_detailed_summary:'重新生成精细总结',
 };
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', {
@@ -25,6 +25,7 @@ const dateFormatter = new Intl.DateTimeFormat('zh-CN', {
 });
 const timestamp = value => Date.parse(value) || 0;
 const contentActions = {
+  chunks: {id:'regenerate_chunk', label:'重新生成分块', success:'论文分块已更新。'},
   metadata: {id:'regenerate_metadata', label:'重新生成元数据', success:'论文元数据已更新。'},
   classification: {id:'regenerate_classification', label:'重新生成分类', success:'论文分类已更新。'},
   'rough-summary': {id:'regenerate_rough_summary', label:'重新生成粗略总结', success:'粗略总结已更新。'},
@@ -39,6 +40,7 @@ const fieldNames = {
   pending_categories:'待入库分类', pending_tags:'待入库标签',
   name:'名称', description:'描述', reason:'理由', issues:'问题', severity:'级别', message:'说明',
   status:'状态', page_count:'页数', duplicate_of:'匹配论文',
+  index:'块序号', text:'块原文', compressed_text:'压缩文本',
 };
 
 function renderJson(value, depth = 0) {

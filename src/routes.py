@@ -33,7 +33,7 @@ from src.config import (
     ICP_RECORD_NUMBER, PUBLIC_SECURITY_RECORD_NUMBER,
     REGENERATION_MAX_PROMPT_CHARS, REGENERATION_MAX_REQUEST_BYTES,
 )
-from src.PaperProcessing import REGENERATION_ACTIONS, TaskAction, TaskManager
+from src.PaperProcessing import EXTRACTION_CHUNKS_ARTIFACT, REGENERATION_ACTIONS, TaskAction, TaskManager
 from src.RepoManager import (
     validate_data, load_papers, load_taxonomy, load_state,
 )
@@ -43,6 +43,7 @@ logger = logging.getLogger(__name__)
 
 _TASK_CONTENTS = {
     "pdf": ("原始 PDF", "input/source.pdf", "application/pdf"),
+    "chunks": ("论文分块", EXTRACTION_CHUNKS_ARTIFACT, "application/json"),
     "metadata": ("论文元数据", "analysis/metadata.json", "application/json"),
     "classification": ("分类", "analysis/classification.json", "application/json"),
     "rough-summary": ("粗略总结", "analysis/rough_summary.txt", "text/plain"),
@@ -454,7 +455,7 @@ def create_router(
                 async for chunk in request.stream():
                     size += len(chunk)
                     if size > UPLOAD_MAX_BYTES:
-                        return _json_response(413, {'error': '文件超过大小限制'})
+                        return _json_response(413, {'error': f'文件超过大小限制 {UPLOAD_MAX_BYTES // (1024 * 1024)} MiB'})
                     if len(prefix) < 1024:
                         prefix.extend(chunk[:1024 - len(prefix)])
                     output.write(chunk)

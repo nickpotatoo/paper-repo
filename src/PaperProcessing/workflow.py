@@ -132,7 +132,9 @@ class PaperWorkflow:
             elif status in ("completed", "failed", "skipped"):
                 record.finished_at = (record.finished_at or now) if stage == "review" else now
 
-    def run(self, task: Task, *, additional_prompt: str = "") -> tuple[Task, StageResult | None]:
+    def run(
+        self, task: Task, *, additional_prompt: str = "", retry: bool = False,
+    ) -> tuple[Task, StageResult | None]:
         """执行一个阶段，返回转移后的任务和阶段产物。"""
         stage = task.current_stage
         if stage not in RUNNABLE_STAGES or task.status not in ("pending", "running"):
@@ -142,7 +144,7 @@ class PaperWorkflow:
         if updated.status == "pending":
             self.apply_transition(updated, self.next_state(stage, updated.status, "start"))
         try:
-            result = self.handlers.execute(stage, updated, additional_prompt=additional_prompt)
+            result = self.handlers.execute(stage, updated, additional_prompt=additional_prompt, retry=retry)
             if any(not isinstance(content, str) or not content.strip() for content in result.artifacts.values()):
                 raise ValueError("阶段产物为空或格式不正确")
         except Exception as error:

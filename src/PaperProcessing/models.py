@@ -1,5 +1,6 @@
 """论文处理任务、审阅及校验模型。"""
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -10,13 +11,14 @@ from pydantic import BaseModel, Field, field_validator
 
 
 ANALYSIS_STAGES = (
-    "prepare", "deduplicate", "extract", "metadata", "classify",
+    "prepare", "deduplicate", "extract", "chunk", "metadata", "classify",
     "rough_summary", "detailed_summary", "validate",
 )
 class TaskAction(str, Enum):
     """任务入口接受的动作。内部阶段事件另见 WorkflowEvent。"""
 
     # 待审阅时进入对应的重生成阶段，成功后回到审阅。
+    REGENERATE_CHUNK = "regenerate_chunk"
     REGENERATE_METADATA = "regenerate_metadata"
     REGENERATE_CLASSIFICATION = "regenerate_classification"
     REGENERATE_ROUGH_SUMMARY = "regenerate_rough_summary"
@@ -37,6 +39,7 @@ class TaskAction(str, Enum):
 
 
 REGENERATION_ACTIONS = (
+    TaskAction.REGENERATE_CHUNK,
     TaskAction.REGENERATE_METADATA, TaskAction.REGENERATE_CLASSIFICATION,
     TaskAction.REGENERATE_ROUGH_SUMMARY, TaskAction.REGENERATE_DETAILED_SUMMARY,
 )
@@ -63,6 +66,38 @@ class StateTransition:
     outcome: TaskOutcome | None = None
 
 
+@dataclass
+class ExtractionChunk:
+    """按提取原文顺序编号的分块。压缩完成后填入 compressed_text。"""
+
+    index: int  # 从 0 开始。
+    text: str
+    compressed_text: str | None = None
+
+    @classmethod
+    def from_text(cls, text: str, *, max_chunk_chars: int) -> Iterator["ExtractionChunk"]:
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("论文原文不能为空")
+        if type(max_chunk_chars) is not int or max_chunk_chars <= 0:
+            raise ValueError("max_chunk_chars 必须为正整数")
+        for index, start in enumerate(range(0, len(text), max_chunk_chars)):
+            yield cls(index=index, text=text[start:start + max_chunk_chars])
+
+
+EXTRACTION_CHUNKS_ARTIFACT = "extraction/chunks.json"
+GENERATED_CONTENT_CACHE = "analysis/generated_content.json"
+
+
+@dataclass(frozen=True)
+class GeneratedPaperContent:
+    """联合生成的候选草稿，由各阶段分别校验。"""
+
+    metadata: dict | None
+    classification: dict | None
+    rough_summary: str | None
+    detailed_summary: str | None
+
+
 @dataclass(frozen=True)
 class IngestDraft:
     source: Path
@@ -82,6 +117,7 @@ class StageResult:
     pending_taxonomy: dict | None = None
     ingest: IngestDraft | None = None
     error: Exception | None = None
+    generated_content: GeneratedPaperContent | None = None
 
 
 class StageRecord(BaseModel):
